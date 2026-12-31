@@ -51,6 +51,8 @@ func (c *x11VkContext) RenderTarget() (gpu.RenderTarget, error) {
 	return c.ctx.RenderTarget()
 }
 
+func (c *x11VkContext) Stalled() bool { return c.ctx.Stalled() }
+
 func (c *x11VkContext) API() gpu.API {
 	return c.ctx.api()
 }

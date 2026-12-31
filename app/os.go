@@ -21,6 +21,10 @@ import (
 // longer match the window.
 var errOutOfDate = errors.New("app: GPU surface out of date")
 
+// errNoFrame is reported when the GPU or the compositor had nothing to draw a frame on in time. The
+// frame is skipped, and drawn again later.
+var errNoFrame = errors.New("app: no GPU frame in time")
+
 // Config describes a Window configuration.
 type Config struct {
 	// Size is the window dimensions (Width, Height).
@@ -175,6 +179,17 @@ type context interface {
 	Release()
 	Lock() error
 	Unlock()
+}
+
+// staller is a context that can tell that the GPU never finished a frame. Releasing it would wait for
+// that, so it is let go of as it is.
+type staller interface {
+	Stalled() bool
+}
+
+// frameSkipper is a driver that has to know that a frame it asked for was not presented.
+type frameSkipper interface {
+	SkipFrame()
 }
 
 // driver is the interface for the platform implementation

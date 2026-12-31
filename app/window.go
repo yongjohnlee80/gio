@@ -82,6 +82,9 @@ type Window struct {
 		*widget.Decorations
 	}
 	nocontext bool
+	// refreshDue is whether the GPU surface is still to be refreshed: the
+	// GPU was not done with the last frame when it was asked for.
+	refreshDue bool
 	// semantic data, lazily evaluated if requested by a backend to speed up
 	// the cases where semantic data is not needed.
 	semantic struct {
@@ -135,6 +138,20 @@ func decoHeightOpt(h unit.Dp) Option {
 	}
 }
 
+// skippedFrameDelay is how long after a skipped frame (errNoFrame) it is tried again: long enough
+// that events are handled between the waits.
+const skippedFrameDelay = 250 * time.Millisecond
+
+// skipFrame is a frame with nothing to draw it on in time (errNoFrame): its events are handled all
+// the same, and it is drawn again in a while.
+func (w *Window) skipFrame(frame *op.Ops) {
+	w.queue.Frame(frame)
+	if d, ok := w.driver.(frameSkipper); ok {
+		d.SkipFrame()
+	}
+	w.setNextFrame(time.Now().Add(skippedFrameDelay))
+}
+
 func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, sigChan chan<- struct{}) error {
 	signal := func() {
 		if sigChan != nil {
@@ -156,8 +173,14 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 				sync = true
 			}
 		}
-		if sync && w.ctx != nil {
-			if err := w.ctx.Refresh(); err != nil {
+		if (sync || w.refreshDue) && w.ctx != nil {
+			err := w.ctx.Refresh()
+			w.refreshDue = errors.Is(err, errNoFrame)
+			if err != nil {
+				if w.refreshDue {
+					w.skipFrame(frame)
+					return nil
+				}
 				if errors.Is(err, errOutOfDate) {
 					// Surface couldn't be created for transient reasons. Skip
 					// this frame and wait for the next.
@@ -194,6 +217,10 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 					// GPU surface needs refreshing.
 					sync = true
 					continue
+				}
+				if errors.Is(err, errNoFrame) {
+					w.skipFrame(frame)
+					return nil
 				}
 				w.destroyGPU()
 				if errors.Is(err, gpu.ErrDeviceLost) {
@@ -522,6 +549,12 @@ func (c *callbacks) ActionAt(p f32.Point) (system.Action, bool) {
 
 func (w *Window) destroyGPU() {
 	w.extCaps.Store(nil)
+	if s, ok := w.ctx.(staller); ok && s.Stalled() {
+		// Releasing waits for the GPU to be idle, which it may never be: the
+		// window closes, and its GPU resources go with the process.
+		w.gpu, w.ctx = nil, nil
+		return
+	}
 	if w.gpu != nil {
 		w.ctx.Lock()
 		w.gpu.Release()

@@ -51,6 +51,8 @@ func (c *wlVkContext) RenderTarget() (gpu.RenderTarget, error) {
 	return c.ctx.RenderTarget()
 }
 
+func (c *wlVkContext) Stalled() bool { return c.ctx.Stalled() }
+
 func (c *wlVkContext) API() gpu.API {
 	return c.ctx.api()
 }
