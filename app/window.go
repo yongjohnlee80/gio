@@ -85,6 +85,8 @@ type Window struct {
 	// refreshDue is whether the GPU surface is still to be refreshed: the
 	// GPU was not done with the last frame when it was asked for.
 	refreshDue bool
+	// skipUntil is when a frame may be drawn again after a skipped one.
+	skipUntil time.Time
 	// semantic data, lazily evaluated if requested by a backend to speed up
 	// the cases where semantic data is not needed.
 	semantic struct {
@@ -143,13 +145,16 @@ func decoHeightOpt(h unit.Dp) Option {
 const skippedFrameDelay = 250 * time.Millisecond
 
 // skipFrame is a frame with nothing to draw it on in time (errNoFrame): its events are handled all
-// the same, and it is drawn again in a while.
+// the same, and it is drawn again in a while, by the timer, however soon anything asks for it. An
+// animation stops until then (updateAnimation): it goes from frame to frame by what a presented one
+// brings, and this one brings nothing.
 func (w *Window) skipFrame(frame *op.Ops) {
 	w.queue.Frame(frame)
 	if d, ok := w.driver.(frameSkipper); ok {
 		d.SkipFrame()
 	}
-	w.setNextFrame(time.Now().Add(skippedFrameDelay))
+	w.skipUntil = time.Now().Add(skippedFrameDelay)
+	w.setNextFrame(w.skipUntil)
 }
 
 func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, sigChan chan<- struct{}) error {
@@ -175,17 +180,14 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 		}
 		if (sync || w.refreshDue) && w.ctx != nil {
 			err := w.ctx.Refresh()
-			w.refreshDue = errors.Is(err, errNoFrame)
+			// The GPU is busy, or the surface couldn't be created for
+			// transient reasons: skip this frame and refresh with the next.
+			w.refreshDue = errors.Is(err, errNoFrame) || errors.Is(err, errOutOfDate)
+			if w.refreshDue {
+				w.skipFrame(frame)
+				return nil
+			}
 			if err != nil {
-				if w.refreshDue {
-					w.skipFrame(frame)
-					return nil
-				}
-				if errors.Is(err, errOutOfDate) {
-					// Surface couldn't be created for transient reasons. Skip
-					// this frame and wait for the next.
-					return nil
-				}
 				w.destroyGPU()
 				if errors.Is(err, gpu.ErrDeviceLost) {
 					continue
@@ -384,11 +386,15 @@ func (w *Window) updateAnimation() {
 	}
 	animate := false
 	if w.hasNextFrame {
-		if dt := time.Until(w.nextFrame); dt <= 0 {
+		next := w.nextFrame
+		if next.Before(w.skipUntil) {
+			next = w.skipUntil
+		}
+		if dt := time.Until(next); dt <= 0 {
 			animate = true
 		} else {
 			// Schedule redraw.
-			w.scheduleInvalidate(w.nextFrame)
+			w.scheduleInvalidate(next)
 		}
 	}
 	if animate != w.animating {
@@ -547,12 +553,21 @@ func (c *callbacks) ActionAt(p f32.Point) (system.Action, bool) {
 	return c.w.queue.ActionAt(p)
 }
 
+// abandonGPU lets go of a GPU that never finished a frame, as it is, and reports whether it did.
+// Releasing it waits for it to be idle, which it may never be: the window closes, and what it held
+// goes with the process.
+func (w *Window) abandonGPU() bool {
+	if s, ok := w.ctx.(staller); !ok || !s.Stalled() {
+		return false
+	}
+	w.extCaps.Store(nil)
+	w.gpu, w.ctx = nil, nil
+	return true
+}
+
 func (w *Window) destroyGPU() {
 	w.extCaps.Store(nil)
-	if s, ok := w.ctx.(staller); ok && s.Stalled() {
-		// Releasing waits for the GPU to be idle, which it may never be: the
-		// window closes, and its GPU resources go with the process.
-		w.gpu, w.ctx = nil, nil
+	if w.abandonGPU() {
 		return
 	}
 	if w.gpu != nil {
@@ -722,7 +737,7 @@ func (w *Window) processEvent(e event.Event) bool {
 	case *ClosingEvent:
 		w.coalesced.closing = e2
 	case ViewEvent:
-		if !e2.Valid() && w.gpu != nil {
+		if !e2.Valid() && w.gpu != nil && !w.abandonGPU() {
 			w.ctx.Lock()
 			w.gpu.Release()
 			w.gpu = nil

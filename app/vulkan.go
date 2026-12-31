@@ -50,8 +50,6 @@ const (
 type frameWaits struct {
 	// misses counts the frames in a row that found no image.
 	misses int
-	// stalled is whether the last frame found the GPU not done with the one before it in time.
-	stalled bool
 }
 
 // next waits for the last frame's fence, then for an image, and resets the fence once there is an
@@ -60,13 +58,11 @@ type frameWaits struct {
 // skipped, and with errOutOfDate when the swapchain is to be made anew.
 func (w *frameWaits) next(wait func(time.Duration) error, acquire func(time.Duration) (int, error), reset func()) (int, error) {
 	if err := wait(fenceWait); err != nil {
-		w.stalled = isTimeout(err)
-		if w.stalled {
+		if isTimeout(err) {
 			return 0, errNoFrame
 		}
 		return 0, mapErr(err)
 	}
-	w.stalled = false
 	idx, err := acquire(imageWait)
 	if isTimeout(err) {
 		if w.misses++; w.misses >= imageMisses {
@@ -154,10 +150,10 @@ func (c *vkContext) RenderTarget() (gpu.RenderTarget, error) {
 	}, nil
 }
 
-// Stalled is whether the GPU was not done with a frame in time, so that a wait for it to be idle,
-// which releasing the context is, may not end.
+// Stalled is whether the GPU is not done with the last frame in time, so that a wait for it to be
+// idle, which releasing the context is, may not end.
 func (c *vkContext) Stalled() bool {
-	return c.waits.stalled && isTimeout(vk.WaitForFencesTimeout(c.dev, fenceWait, c.fence))
+	return isTimeout(vk.WaitForFencesTimeout(c.dev, fenceWait, c.fence))
 }
 
 func (c *vkContext) api() gpu.API {
@@ -237,8 +233,7 @@ func (c *vkContext) destroySwapchain() {
 }
 
 func (c *vkContext) refresh(surf vk.Surface, width, height int) error {
-	if err := vk.WaitForFencesTimeout(c.dev, fenceWait, c.fence); isTimeout(err) {
-		c.waits.stalled = true
+	if c.Stalled() {
 		return errNoFrame
 	}
 	vk.DeviceWaitIdle(c.dev)

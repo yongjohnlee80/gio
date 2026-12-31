@@ -40,7 +40,7 @@ func (f *fakeSwapchain) next(w *frameWaits) (int, error) {
 			f.waited = append(f.waited, d)
 			if err := f.acquireErr; err != nil {
 				f.acquireErr = nil
-				return 0, fmt.Errorf("acquire: %w", err)
+				return 3, fmt.Errorf("acquire: %w", err)
 			}
 			if f.held {
 				return 0, fmt.Errorf("acquire: %w", vk.TIMEOUT)
@@ -65,6 +65,14 @@ func TestAnOutOfDateSwapchainLeavesTheFenceSignaled(t *testing.T) {
 		if f.signaled {
 			t.Fatal("the fence was not reset for the frame's work")
 		}
+	}
+}
+
+// A swapchain that no longer fits its surface well gives an image all the same: that one is drawn.
+func TestASuboptimalImageIsDrawn(t *testing.T) {
+	f, w := &fakeSwapchain{signaled: true, acquireErr: vk.SUBOPTIMAL_KHR}, &frameWaits{misses: 1}
+	if idx, err := f.next(w); err != nil || idx != 3 || f.signaled || w.misses != 0 {
+		t.Fatalf("image %d, %v, the fence left signaled %v, misses %d; want image 3, drawn", idx, err, f.signaled, w.misses)
 	}
 }
 
@@ -98,24 +106,24 @@ func TestHeldImagesSkipAFrameThenRemakeTheSwapchain(t *testing.T) {
 	}
 }
 
-// A GPU that is not done with the last frame skips frames, never touching the swapchain, and is no
-// longer stalled once it is done. A lost device is one.
+// A GPU that is not done with the last frame skips frames, never touching the swapchain, until it is
+// done. A lost device is one.
 func TestABusyGPUSkipsFrames(t *testing.T) {
 	f, w := &fakeSwapchain{}, &frameWaits{}
 	for range 2 * imageMisses {
-		if _, err := f.next(w); !errors.Is(err, errNoFrame) || !w.stalled {
-			t.Fatalf("the GPU busy: %v, stalled %v; want frames skipped", err, w.stalled)
+		if _, err := f.next(w); !errors.Is(err, errNoFrame) {
+			t.Fatalf("the GPU busy: %v, want frames skipped", err)
 		}
 	}
 	if len(f.waited) != 2*imageMisses {
 		t.Fatalf("%d waits for %d frames: an image was asked for with the last frame's work pending", len(f.waited), 2*imageMisses)
 	}
 	f.signaled = true
-	if _, err := f.next(w); err != nil || w.stalled {
-		t.Fatalf("the GPU done: %v, stalled %v", err, w.stalled)
+	if _, err := f.next(w); err != nil {
+		t.Fatalf("the GPU done: %v", err)
 	}
 	f.fenceErr = vk.ERROR_DEVICE_LOST
-	if _, err := f.next(w); !errors.Is(err, gpu.ErrDeviceLost) || w.stalled {
-		t.Fatalf("a lost device: %v, stalled %v", err, w.stalled)
+	if _, err := f.next(w); !errors.Is(err, gpu.ErrDeviceLost) {
+		t.Fatalf("a lost device: %v", err)
 	}
 }

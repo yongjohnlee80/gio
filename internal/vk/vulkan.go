@@ -1075,11 +1075,13 @@ func DestroySwapchain(d Device, swchain Swapchain) {
 
 // AcquireNextImage waits at most timeout for an image of swchain. It fails with TIMEOUT when none
 // was free by then, and nothing of sem or fence is pending: the compositor may hold every image, for
-// good when the output they were shown on went away.
+// good when the output they were shown on went away. With SUBOPTIMAL_KHR there is an image all the same.
 func AcquireNextImage(d Device, swchain Swapchain, timeout time.Duration, sem Semaphore, fence Fence) (int, error) {
 	res := C.vkAcquireNextImageKHR(funcs.vkAcquireNextImageKHR, d, swchain, C.uint64_t(timeout), sem, fence)
+	// SUBOPTIMAL_KHR is an image got, to be presented as any: its index goes with the error. Presented
+	// in place of it, another image would have it never given back.
 	if err := vkErr(res.res); err != nil {
-		return 0, fmt.Errorf("vulkan: vkAcquireNextImageKHR: %w", err)
+		return int(res.uint), fmt.Errorf("vulkan: vkAcquireNextImageKHR: %w", err)
 	}
 	return int(res.uint), nil
 }
