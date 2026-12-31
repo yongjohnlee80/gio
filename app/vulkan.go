@@ -6,6 +6,7 @@ package app
 
 import (
 	"errors"
+	"time"
 	"unsafe"
 
 	"github.com/yongjohnlee80/gio/gpu"
@@ -29,6 +30,62 @@ type vkContext struct {
 	fbos       []vk.Framebuffer
 	format     vk.Format
 	presentIdx int
+
+	waits frameWaits
+}
+
+// The waits for a frame are bounded: the window's event loop makes them. The compositor may hold
+// every image of a swapchain for good, when the output they were shown on goes away, and a wait
+// with no end then froze the window with everything in it.
+const (
+	// fenceWait is how long a frame waits for the GPU to be done with the last one.
+	fenceWait = 500 * time.Millisecond
+	// imageWait is how long a frame waits for an image of the swapchain.
+	imageWait = 250 * time.Millisecond
+	// imageMisses is how many frames in a row may find no image before the swapchain is made anew.
+	imageMisses = 2
+)
+
+// frameWaits is the state of a context's waits for its frames.
+type frameWaits struct {
+	// misses counts the frames in a row that found no image.
+	misses int
+	// stalled is whether the last frame found the GPU not done with the one before it in time.
+	stalled bool
+}
+
+// next waits for the last frame's fence, then for an image, and resets the fence once there is an
+// image to submit work for, never before: a fence reset with nothing submitted after it is never
+// signaled, and the next frame would wait for it. It fails with errNoFrame when the frame is to be
+// skipped, and with errOutOfDate when the swapchain is to be made anew.
+func (w *frameWaits) next(wait func(time.Duration) error, acquire func(time.Duration) (int, error), reset func()) (int, error) {
+	if err := wait(fenceWait); err != nil {
+		w.stalled = isTimeout(err)
+		if w.stalled {
+			return 0, errNoFrame
+		}
+		return 0, mapErr(err)
+	}
+	w.stalled = false
+	idx, err := acquire(imageWait)
+	if isTimeout(err) {
+		if w.misses++; w.misses >= imageMisses {
+			w.misses = 0
+			return 0, errOutOfDate
+		}
+		return 0, errNoFrame
+	}
+	if err := mapSurfaceErr(err); err != nil {
+		return 0, err
+	}
+	w.misses = 0
+	reset()
+	return idx, nil
+}
+
+func isTimeout(err error) bool {
+	var vkErr vk.Error
+	return errors.As(err, &vkErr) && (vkErr == vk.TIMEOUT || vkErr == vk.NOT_READY)
 }
 
 func newVulkanContext(inst vk.Instance, surf vk.Surface) (*vkContext, error) {
@@ -78,11 +135,13 @@ func newVulkanContext(inst vk.Instance, surf vk.Surface) (*vkContext, error) {
 }
 
 func (c *vkContext) RenderTarget() (gpu.RenderTarget, error) {
-	vk.WaitForFences(c.dev, c.fence)
-	vk.ResetFences(c.dev, c.fence)
-
-	imgIdx, err := vk.AcquireNextImage(c.dev, c.swchain, c.acquireSem, 0)
-	if err := mapSurfaceErr(err); err != nil {
+	imgIdx, err := c.waits.next(
+		func(d time.Duration) error { return vk.WaitForFencesTimeout(c.dev, d, c.fence) },
+		func(d time.Duration) (int, error) {
+			return vk.AcquireNextImage(c.dev, c.swchain, d, c.acquireSem, 0)
+		},
+		func() { vk.ResetFences(c.dev, c.fence) })
+	if err != nil {
 		return nil, err
 	}
 	c.presentIdx = imgIdx
@@ -93,6 +152,12 @@ func (c *vkContext) RenderTarget() (gpu.RenderTarget, error) {
 		Framebuffer: uint64(c.fbos[imgIdx]),
 		Image:       uint64(c.imgs[imgIdx]),
 	}, nil
+}
+
+// Stalled is whether the GPU was not done with a frame in time, so that a wait for it to be idle,
+// which releasing the context is, may not end.
+func (c *vkContext) Stalled() bool {
+	return c.waits.stalled && isTimeout(vk.WaitForFencesTimeout(c.dev, fenceWait, c.fence))
 }
 
 func (c *vkContext) api() gpu.API {
@@ -172,6 +237,10 @@ func (c *vkContext) destroySwapchain() {
 }
 
 func (c *vkContext) refresh(surf vk.Surface, width, height int) error {
+	if err := vk.WaitForFencesTimeout(c.dev, fenceWait, c.fence); isTimeout(err) {
+		c.waits.stalled = true
+		return errNoFrame
+	}
 	vk.DeviceWaitIdle(c.dev)
 
 	c.destroyImageViews()

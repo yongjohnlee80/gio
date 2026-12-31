@@ -2162,6 +2162,15 @@ func (w *window) draw(sync bool) {
 	})
 }
 
+// SkipFrame forgets the frame callback asked for with a frame that was not presented: the surface
+// was never committed with it, so it is never called, and would hold every animation frame after.
+func (w *window) SkipFrame() {
+	if w.lastFrameCallback != nil {
+		C.wl_callback_destroy(w.lastFrameCallback)
+		w.lastFrameCallback = nil
+	}
+}
+
 func (w *window) display() *C.struct_wl_display {
 	return w.disp.disp
 }

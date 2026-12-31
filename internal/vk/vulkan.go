@@ -393,6 +393,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 )
 
@@ -531,6 +532,8 @@ const (
 	ERROR_SURFACE_LOST_KHR = Error(C.VK_ERROR_SURFACE_LOST_KHR)
 	ERROR_DEVICE_LOST      = Error(C.VK_ERROR_DEVICE_LOST)
 	SUBOPTIMAL_KHR         = Error(C.VK_SUBOPTIMAL_KHR)
+	TIMEOUT                = Error(C.VK_TIMEOUT)
+	NOT_READY              = Error(C.VK_NOT_READY)
 
 	FENCE_CREATE_SIGNALED_BIT = 0x00000001
 
@@ -1070,8 +1073,11 @@ func DestroySwapchain(d Device, swchain Swapchain) {
 	C.vkDestroySwapchainKHR(funcs.vkDestroySwapchainKHR, d, swchain, nil)
 }
 
-func AcquireNextImage(d Device, swchain Swapchain, sem Semaphore, fence Fence) (int, error) {
-	res := C.vkAcquireNextImageKHR(funcs.vkAcquireNextImageKHR, d, swchain, math.MaxUint64, sem, fence)
+// AcquireNextImage waits at most timeout for an image of swchain. It fails with TIMEOUT when none
+// was free by then, and nothing of sem or fence is pending: the compositor may hold every image, for
+// good when the output they were shown on went away.
+func AcquireNextImage(d Device, swchain Swapchain, timeout time.Duration, sem Semaphore, fence Fence) (int, error) {
+	res := C.vkAcquireNextImageKHR(funcs.vkAcquireNextImageKHR, d, swchain, C.uint64_t(timeout), sem, fence)
 	if err := vkErr(res.res); err != nil {
 		return 0, fmt.Errorf("vulkan: vkAcquireNextImageKHR: %w", err)
 	}
@@ -1826,10 +1832,20 @@ func DestroyFence(d Device, f Fence) {
 }
 
 func WaitForFences(d Device, fences ...Fence) error {
+	return waitForFences(d, math.MaxUint64, fences...)
+}
+
+// WaitForFencesTimeout is WaitForFences for at most timeout: it fails with TIMEOUT past it, the
+// fences as they were.
+func WaitForFencesTimeout(d Device, timeout time.Duration, fences ...Fence) error {
+	return waitForFences(d, C.uint64_t(timeout), fences...)
+}
+
+func waitForFences(d Device, timeout C.uint64_t, fences ...Fence) error {
 	if len(fences) == 0 {
 		return nil
 	}
-	err := vkErr(C.vkWaitForFences(funcs.vkWaitForFences, d, C.uint32_t(len(fences)), &fences[0], C.VK_TRUE, 0xffffffffffffffff))
+	err := vkErr(C.vkWaitForFences(funcs.vkWaitForFences, d, C.uint32_t(len(fences)), &fences[0], C.VK_TRUE, timeout))
 	if err != nil {
 		return fmt.Errorf("vulkan: vkWaitForFences: %w", err)
 	}
