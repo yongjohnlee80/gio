@@ -54,6 +54,8 @@ type window struct {
 	// frameDims stores the last seen window frame width and height.
 	frameDims image.Point
 	loop      *eventLoop
+	// shown is set once the window has been shown for the first time.
+	shown bool
 }
 
 const _WM_WAKEUP = windows.WM_USER + iota
@@ -931,6 +933,15 @@ func (w *window) Configure(options []Option) {
 	windows.SetWindowPos(w.hwnd, hwndAfter, x, y, width, height, swpStyle)
 	windows.SetWindowLong(w.hwnd, windows.GWL_STYLE, style)
 	windows.ShowWindow(w.hwnd, showMode)
+	if !w.shown {
+		w.shown = true
+		// Windows may put the show state the program was started with (STARTUPINFO) in the place of
+		// showMode, in a program's first ShowWindow only. A console program's shortcut asks for a
+		// minimized start to keep its console out of sight; the window is not meant by it.
+		if showMode != windows.SW_SHOWMINIMIZED && windows.IsIconic(w.hwnd) {
+			windows.ShowWindow(w.hwnd, showMode)
+		}
+	}
 }
 
 func (w *window) WriteClipboard(mime string, s []byte) {
