@@ -661,6 +661,12 @@ func (w *Window) nextEvent() (event.Event, bool) {
 		e := *s.frame
 		s.frame = nil
 		s.framePending = true
+		// What changes from here on may not be in this frame, so an Invalidate must lead to another one. The
+		// Invalidate that led to this frame has turned them off until the loop is idle again, which it is only
+		// once the frame is drawn.
+		w.invMu.Lock()
+		w.mayInvalidate = w.driver != nil
+		w.invMu.Unlock()
 		return e.FrameEvent, true
 	case len(s.drops) > 0:
 		// Let the application drain an already queued frame's input first, so
