@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -253,6 +254,8 @@ type window struct {
 	dropDone  chan struct{}
 
 	wakeups chan struct{}
+	// closeAsked is the program's own close, for the loop to take up.
+	closeAsked atomic.Bool
 
 	closing    bool
 	closeEvent *ClosingEvent
@@ -1307,7 +1310,11 @@ func (w *window) Perform(actions system.Action) {
 	walkActions(actions, func(action system.Action) {
 		switch action {
 		case system.ActionClose:
-			w.requestClose()
+			// The loop takes it up, as it may be another goroutine that asks and the loop asleep: nothing of the
+			// system's wakes it then, least of all on a screen without keyboard and pointer. The flag comes
+			// first. An Invalidate that doesn't count leaves the loop to look at it before it sleeps (dispatch).
+			w.closeAsked.Store(true)
+			w.w.w.Invalidate()
 		}
 	})
 }
@@ -1545,6 +1552,10 @@ func (w *window) dispatch() {
 	if w.disp == nil {
 		<-w.wakeups
 		w.w.Invalidate()
+		return
+	}
+	if w.closeAsked.Swap(false) {
+		w.requestClose()
 		return
 	}
 	if err := w.disp.dispatch(); err != nil || w.closing {
