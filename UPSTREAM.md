@@ -108,8 +108,8 @@ To cherry-pick one fix (on a sync branch):
     there too. Windows has no native drops yet, so its job proves the fork still builds and passes
     there.
   - `govulncheck` runs on Linux, macOS and Windows.
-- **VM43, for agents.** Run the same tests in `golang:1.26` with the Linux window-system libraries
-  and Xvfb. Run them against a `git archive` of the head, never a shared worktree. Keep the mutants
+- **Before a pull request.** Run the same tests in a `golang:1.26` container with the Linux
+  window-system libraries and Xvfb. Run them against a `git archive` of the head, never a shared worktree. Keep the mutants
   that guard the drop: the `XdndStatus` flag, the finish order, the deadline, the late-property
   delete, and drops after frames.
 - **The consumer's IME contract.** golib/gui's `gio_pin_test.go` requires the exact fork version.
