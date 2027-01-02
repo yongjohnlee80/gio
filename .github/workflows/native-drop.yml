@@ -36,7 +36,7 @@ jobs:
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/wl"; mkdir -p -m 700 "$XDG_RUNTIME_DIR"
           weston --backend=headless --renderer=gl --socket=wl-test --idle-time=0 > "$RUNNER_TEMP/weston.log" 2>&1 &
           for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wl-test" ] && break; sleep 0.2; done
-          env -u DISPLAY WAYLAND_DISPLAY=wl-test go test -race -count=3 -v -run TestTheProgramsOwnClose ./app || { cat "$RUNNER_TEMP/weston.log"; exit 1; }
+          env -u DISPLAY WAYLAND_DISPLAY=wl-test go test -race -count=3 -v -run 'TestTheProgramsOwnClose|TestAnInvalidateIsDrawn' ./app || { cat "$RUNNER_TEMP/weston.log"; exit 1; }
       - name: Desktop event tests (macOS)
         if: runner.os == 'macOS'
         run: go test -race -count=1 ./app ./io/input

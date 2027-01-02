@@ -954,7 +954,8 @@ func splitActions(actions system.Action) ([]Option, system.Action) {
 	return opts, actions
 }
 
-// Perform the actions on the window.
+// Perform the actions on the window. Another goroutine than the window's may ask for its close, and for
+// nothing else while the window is being torn down: the driver is read here without a lock.
 func (w *Window) Perform(actions system.Action) {
 	opts, acts := splitActions(actions)
 	w.Option(opts...)

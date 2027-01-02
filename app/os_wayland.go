@@ -1562,6 +1562,14 @@ func (w *window) dispatch() {
 		w.close(err)
 		return
 	}
+	// The pipe is read empty now, so a wake that came with a clipboard read is taken up beside it. Left in its
+	// channel, it would have every later Invalidate believe that the loop is about to wake, and write nothing.
+	woken := false
+	select {
+	case <-w.wakeups:
+		woken = true
+	default:
+	}
 	select {
 	case e := <-w.clipReads:
 		if d, ok := e.(wlDropRead); ok {
@@ -1580,9 +1588,10 @@ func (w *window) dispatch() {
 			w.disp.readClipClose = nil
 			w.ProcessEvent(e)
 		}
-	case <-w.wakeups:
-		w.w.Invalidate()
 	default:
+	}
+	if woken {
+		w.w.Invalidate()
 	}
 }
 
@@ -1614,7 +1623,7 @@ func (w *window) Event() event.Event {
 }
 
 func (w *window) requestClose() {
-	if w.closeEvent != nil {
+	if w.closeEvent != nil || w.closing { // asked already, or accepted: there is nothing left to refuse
 		return
 	}
 	e := &ClosingEvent{}
