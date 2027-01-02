@@ -1,6 +1,6 @@
 module github.com/yongjohnlee80/gio
 
-go 1.25.0
+go 1.26.0
 
 require (
 	eliasnaur.com/font v0.0.0-20230308162249-dd43949cb42d
@@ -9,10 +9,10 @@ require (
 	golang.org/x/exp v0.0.0-20250408133849-7e4ce0ab07d0
 	golang.org/x/exp/shiny v0.0.0-20250408133849-7e4ce0ab07d0
 	golang.org/x/image v0.45.0
-	golang.org/x/sys v0.47.0
-	golang.org/x/text v0.41.0
+	golang.org/x/sys v0.50.0
+	golang.org/x/text v0.44.0
 )
 
-require golang.org/x/net v0.58.0
+require golang.org/x/net v0.64.0
 
 require github.com/godbus/dbus/v5 v5.2.2
