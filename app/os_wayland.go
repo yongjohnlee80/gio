@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -253,6 +254,8 @@ type window struct {
 	dropDone  chan struct{}
 
 	wakeups chan struct{}
+	// closeAsked is the program's own close, for the loop to take up.
+	closeAsked atomic.Bool
 
 	closing    bool
 	closeEvent *ClosingEvent
@@ -1307,7 +1310,11 @@ func (w *window) Perform(actions system.Action) {
 	walkActions(actions, func(action system.Action) {
 		switch action {
 		case system.ActionClose:
-			w.requestClose()
+			// The loop takes it up, as it may be another goroutine that asks and the loop asleep: nothing of the
+			// system's wakes it then, least of all on a screen without keyboard and pointer. The flag comes
+			// first. An Invalidate that doesn't count leaves the loop to look at it before it sleeps (dispatch).
+			w.closeAsked.Store(true)
+			w.w.w.Invalidate()
 		}
 	})
 }
@@ -1547,9 +1554,21 @@ func (w *window) dispatch() {
 		w.w.Invalidate()
 		return
 	}
+	if w.closeAsked.Swap(false) {
+		w.requestClose()
+		return
+	}
 	if err := w.disp.dispatch(); err != nil || w.closing {
 		w.close(err)
 		return
+	}
+	// The pipe is read empty now, so a wake that came with a clipboard read is taken up beside it. Left in its
+	// channel, it would have every later Invalidate believe that the loop is about to wake, and write nothing.
+	woken := false
+	select {
+	case <-w.wakeups:
+		woken = true
+	default:
 	}
 	select {
 	case e := <-w.clipReads:
@@ -1569,9 +1588,10 @@ func (w *window) dispatch() {
 			w.disp.readClipClose = nil
 			w.ProcessEvent(e)
 		}
-	case <-w.wakeups:
-		w.w.Invalidate()
 	default:
+	}
+	if woken {
+		w.w.Invalidate()
 	}
 }
 
@@ -1603,7 +1623,7 @@ func (w *window) Event() event.Event {
 }
 
 func (w *window) requestClose() {
-	if w.closeEvent != nil {
+	if w.closeEvent != nil || w.closing { // asked already, or accepted: there is nothing left to refuse
 		return
 	}
 	e := &ClosingEvent{}

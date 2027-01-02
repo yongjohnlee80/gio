@@ -17,7 +17,7 @@ jobs:
           go-version: '1.25'
       - name: Linux window-system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev xvfb xauth
+        run: sudo apt-get update -qq && sudo apt-get install -y libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev xvfb xauth weston
       - run: go build ./...
       # On Windows, two vet checks report upstream's own syscall code (unkeyed composite literals,
       # unsafe.Pointer conversions in os_windows.go); fixing them would diverge from upstream, so
@@ -29,6 +29,14 @@ jobs:
       - name: Desktop event tests (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a go test -tags gio_xdnd_test -race -count=1 ./app ./io/input
+      # A screen with neither keyboard nor pointer: nothing wakes a window but the window itself.
+      - name: Wayland window tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/wl"; mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless --renderer=gl --socket=wl-test --idle-time=0 > "$RUNNER_TEMP/weston.log" 2>&1 &
+          for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wl-test" ] && break; sleep 0.2; done
+          env -u DISPLAY WAYLAND_DISPLAY=wl-test go test -race -count=3 -v -run 'TestTheProgramsOwnClose|TestAnInvalidateIsDrawn' ./app || { cat "$RUNNER_TEMP/weston.log"; exit 1; }
       - name: Desktop event tests (macOS)
         if: runner.os == 'macOS'
         run: go test -race -count=1 ./app ./io/input
