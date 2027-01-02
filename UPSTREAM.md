@@ -108,8 +108,8 @@ To cherry-pick one fix (on a sync branch):
     there too. Windows has no native drops yet, so its job proves the fork still builds and passes
     there.
   - `govulncheck` runs on Linux, macOS and Windows.
-- **VM43, for agents.** Run the same tests in `golang:1.25` with the Linux window-system libraries
-  and Xvfb. Run them against a `git archive` of the head, never a shared worktree. Keep the mutants
+- **Before a pull request.** Run the same tests in a `golang:1.26` container with the Linux
+  window-system libraries and Xvfb. Run them against a `git archive` of the head, never a shared worktree. Keep the mutants
   that guard the drop: the `XdndStatus` flag, the finish order, the deadline, the late-property
   delete, and drops after frames.
 - **The consumer's IME contract.** golib/gui's `gio_pin_test.go` requires the exact fork version.
@@ -131,7 +131,7 @@ To cherry-pick one fix (on a sync branch):
     module that didn't change.
   - It reports for the platform it runs on: Linux, macOS and Windows, the platforms consumers
     ship on (AutoDoc v0.2 adds Windows).
-  - It uses v1.7.0, the newest release that builds with Go 1.25. Move it when the toolchain moves.
+  - It uses v1.11.0, which builds with Go 1.26. Move it when the toolchain moves.
 - **Dependencies move on their own clock.** Text shaping, image decoding and system calls are
   separate modules: `github.com/go-text/typesetting`, `golang.org/x/image`, `golang.org/x/sys` and
   `golang.org/x/net`.
